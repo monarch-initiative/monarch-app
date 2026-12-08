@@ -11,6 +11,8 @@ import { pathographTooltip } from "@/util/pathographTooltip";
 
 /** whether the api serves dismech integrations; asked once per page load */
 const available = ref<boolean | null>(null);
+/** the dismech release the api serves, once asked */
+export const dismechRelease = ref("");
 let asked = false;
 
 /**
@@ -23,7 +25,10 @@ export const useDismech = () => {
   if (!asked) {
     asked = true;
     getDismechStatus()
-      .then(() => (available.value = true))
+      .then((status) => {
+        available.value = true;
+        dismechRelease.value = status.release;
+      })
       .catch(() => (available.value = false));
   }
   return computed(() => !!available.value && route.query.dismech !== "0");

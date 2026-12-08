@@ -35,6 +35,8 @@
         >Learn more about Dismech</AppLink
       >.
     </p>
+    <!-- above the graph, which can run several screens tall -->
+    <DismechFeedback :record="feedbackRecord" />
 
     <div class="graph-scroll">
       <svg
@@ -142,6 +144,7 @@
 import { computed, getCurrentInstance, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import dagre from "@dagrejs/dagre";
+import type { DismechEvidence } from "@/api/dismech";
 import type { Node } from "@/api/model";
 import {
   getPathograph,
@@ -150,6 +153,12 @@ import {
 } from "@/api/pathograph";
 import { useQuery } from "@/composables/use-query";
 import { appendToBody } from "@/global/tooltip";
+import DismechFeedback from "@/pages/node/DismechFeedback.vue";
+import { dismechRelease, useDismech } from "@/util/dismech";
+import type {
+  DismechFeedbackNode,
+  DismechFeedbackRecord,
+} from "@/util/dismech-feedback";
 import { pathographTooltip as nodeTooltip } from "@/util/pathographTooltip";
 
 type Props = { node: Node };
@@ -171,6 +180,53 @@ const sourceLink = computed(() => {
   const sources = pathograph.value?.sources ?? [];
   if (sources.length === 1 && sources[0]?.url) return sources[0].url;
   return DISMECH_HOME;
+});
+
+/** asks the api for its dismech release, which feedback carries */
+useDismech();
+
+/** the whole graph as one record for feedback, each node pickable */
+const feedbackRecord = computed((): DismechFeedbackRecord => {
+  const data = pathograph.value;
+  const sources = data?.sources ?? [];
+  const labels = new Map(data?.nodes.map((n) => [n.id, n.label]));
+  const label = (e: { source: string; target: string }) => ({
+    source: labels.get(e.source) ?? e.source,
+    target: labels.get(e.target) ?? e.target,
+  });
+  const nodes = (data?.nodes ?? []).map(
+    (n): DismechFeedbackNode => ({
+      id: n.id,
+      label: n.label,
+      type: n.node_type,
+      description: n.description ?? undefined,
+      evidence: ((n.meta?.evidence ?? []) as DismechEvidence[]).filter(
+        (e) => e?.reference,
+      ),
+      chain: (data?.edges ?? [])
+        .filter((e) => e.source === n.id || e.target === n.id)
+        .map(label),
+    }),
+  );
+  const edges = (data?.edges ?? []).map(label);
+  return {
+    kind: "pathograph",
+    claim: `${props.node.name} pathograph`,
+    disorder: sources.map((s) => s.name).join(", "),
+    /** a single disorder links to its dismech page */
+    disorder_file:
+      sources.length === 1
+        ? (sources[0]?.url?.match(/disorders\/(.+)\.html$/)?.[1] ?? "")
+        : "",
+    release: dismechRelease.value || "published pathograph",
+    fields: [
+      ["Nodes", String(nodes.length)],
+      ["Edges", String(edges.length)],
+    ],
+    evidence: [],
+    chain: edges,
+    nodes,
+  };
 });
 
 /** node box geometry + layout spacing */

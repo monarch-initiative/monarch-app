@@ -1,7 +1,8 @@
 <!--
   report a problem with one dismech record: one-click problems for the kind of
   record plus an optional comment, posted to the help desk with the record, its
-  evidence, and its mechanism chain
+  evidence, and its mechanism chain. for a whole graph, the reporter can pick
+  one of its nodes to report on.
 -->
 
 <template>
@@ -30,6 +31,24 @@
     </div>
 
     <form class="form" @submit.prevent="submit">
+      <label v-if="record.nodes?.length" class="node-pick">
+        <span>About a specific node (optional)</span>
+        <select v-model="nodeId">
+          <option value="">The whole graph</option>
+          <optgroup
+            v-for="[type, nodes] in nodeGroups"
+            :key="type"
+            :label="enumLabel(type) || 'Other'"
+          >
+            <option v-for="n in nodes" :key="n.id" :value="n.id">
+              {{ n.label }}
+            </option>
+          </optgroup>
+        </select>
+      </label>
+      <div v-if="node?.description" class="node-description muted">
+        {{ node.description }}
+      </div>
       <div class="reasons" role="group" aria-label="What's wrong?">
         <button
           v-for="reason in reasonsFor(record)"
@@ -59,8 +78,11 @@
       <details class="preview">
         <summary>
           Sent with your report: this record,
-          {{ plural(record.evidence.length, "evidence quote")
-          }}<template v-if="record.chain.length">, its mechanism chain</template
+          <template v-if="node">the node you picked, </template
+          >{{ plural(evidence.length, "evidence quote")
+          }}<template v-if="chain.length">{{
+            node ? ", the node's links" : ", its mechanism chain"
+          }}</template
           >, and this page's address
         </summary>
         <pre>{{ issue.body }}</pre>
@@ -93,12 +115,13 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { groupBy, sortBy } from "lodash";
 import { useLocalStorage } from "@vueuse/core";
 import { postFeedback } from "@/api/feedback";
 import AppModal from "@/components/AppModal.vue";
 import AppTextbox from "@/components/AppTextbox.vue";
 import { useQuery } from "@/composables/use-query";
-import { plural } from "@/util/dismech";
+import { enumLabel, plural } from "@/util/dismech";
 import type { DismechFeedbackRecord } from "@/util/dismech-feedback";
 import {
   feedbackIssue,
@@ -116,6 +139,22 @@ const props = defineProps<Props>();
 const open = ref(false);
 const reasons = ref<string[]>([]);
 const comment = ref("");
+/** the graph node picked to report on; empty for the whole record */
+const nodeId = ref("");
+
+const node = computed(() =>
+  props.record.nodes?.find((n) => n.id === nodeId.value),
+);
+const nodeGroups = computed(() =>
+  Object.entries(
+    groupBy(
+      sortBy(props.record.nodes ?? [], (n) => n.label.toLowerCase()),
+      (n) => n.type ?? "",
+    ),
+  ),
+);
+const evidence = computed(() => node.value?.evidence ?? props.record.evidence);
+const chain = computed(() => node.value?.chain ?? props.record.chain);
 /** contact details, shared with the page feedback form */
 const name = useLocalStorage("feedback-form-name", "");
 const email = useLocalStorage("feedback-form-email", "");
@@ -133,6 +172,7 @@ const issue = computed(() =>
     comment.value.trim(),
     { name: name.value, email: email.value, github: github.value },
     feedbackDetails(window.location.href),
+    node.value,
   ),
 );
 
@@ -146,6 +186,7 @@ const {
   const link = await postFeedback(issue.value.title, issue.value.body);
   reasons.value = [];
   comment.value = "";
+  nodeId.value = "";
   return link;
 }, "");
 
@@ -182,6 +223,29 @@ watch(open, (value) => {
   align-items: center;
   width: 100%;
   gap: 20px;
+}
+
+.node-pick {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 6px;
+  text-align: left;
+
+  select {
+    max-width: 100%;
+    padding: 6px 8px;
+    border: solid 1px $light-gray;
+    border-radius: $rounded;
+    background: $white;
+    font: inherit;
+  }
+}
+
+.node-description {
+  width: 100%;
+  margin-top: -10px;
+  text-align: left;
 }
 
 .reasons {
