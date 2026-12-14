@@ -93,6 +93,40 @@ def test_parse_associations_reraises_validation_error(association_response):
         parse_associations(solr_response)
 
 
+_MISSING = object()
+
+
+def _single_doc_with_provided_by(data, provided_by):
+    response = data["response"]
+    response["numFound"] = response.pop("num_found")
+    doc = dict(response["docs"][0])
+    if provided_by is _MISSING:
+        doc.pop("provided_by", None)
+    else:
+        doc["provided_by"] = provided_by
+    response["docs"] = [doc]
+    return SolrQueryResult(**data)
+
+
+@pytest.mark.parametrize("provided_by", [_MISSING, None, ""], ids=["missing", "none", "empty_str"])
+def test_parse_associations_missing_provided_by(association_response, provided_by):
+    result = parse_associations(_single_doc_with_provided_by(association_response, provided_by))
+    assert len(result.items) == 1
+    assert result.items[0].provided_by_link is None
+
+
+@pytest.mark.parametrize("provided_by", [_MISSING, None, ""], ids=["missing", "none", "empty_str"])
+def test_parse_association_table_missing_provided_by(association_table_response, node, provided_by):
+    result = parse_association_table(
+        _single_doc_with_provided_by(association_table_response, provided_by),
+        entity=[Node(**node).id],
+        offset=0,
+        limit=5,
+    )
+    assert len(result.items) == 1
+    assert result.items[0].provided_by_link is None
+
+
 def test_parse_association_counts(association_counts_response, association_counts, node):
     association_counts_response["response"]["numFound"] = association_counts_response["response"].pop("num_found")
     solr_response = SolrQueryResult(**association_counts_response)
