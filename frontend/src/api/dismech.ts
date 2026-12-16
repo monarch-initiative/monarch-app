@@ -165,8 +165,16 @@ export type TermDisease = {
   label: string;
   disorder: string;
   disorder_file: string;
-  /** the disease's mechanisms annotated with the term */
-  mechanisms: { node_id: string; name: string; slots: string[] }[];
+  /**
+   * the disease's mechanisms annotated with the term or anything under it; via
+   * names the terms under it, when not the term itself
+   */
+  mechanisms: {
+    node_id: string;
+    name: string;
+    slots: string[];
+    via?: string[];
+  }[];
   /** descriptor slots the term appears in, e.g. cell_types */
   slots: string[];
   /** phenotypes downstream of those mechanisms */

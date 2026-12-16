@@ -1,7 +1,8 @@
 <!--
   experimental: diseases whose dismech mechanisms involve this node's GO
-  process, CL cell type or UBERON location, one row per disease, with the
-  phenotypes those mechanisms lead to. self-hides when there are none.
+  process, CL cell type or UBERON location, or anything under it, one row per
+  disease, with the phenotypes those mechanisms lead to. self-hides when there
+  are none.
 -->
 
 <template>
@@ -64,6 +65,8 @@
                     class="mechanism"
                     tabindex="0"
                     >{{ m.name }}</span
+                  ><span v-if="m.via?.length" class="muted">
+                    via {{ m.via.join(", ") }}</span
                   >
                 </div>
                 <div

@@ -5,6 +5,8 @@ release, app.* sliced from the KG); only the columns the store reads are filled 
 """
 
 import json
+import os
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -255,7 +257,14 @@ TABLES = {
         {"ancestor_key": 2107, "hpo_id": LIVER, "ancestor_id": LIVER_ORGAN},
         {"ancestor_key": 2107, "hpo_id": CIRRHOSIS, "ancestor_id": LIVER_ORGAN},
     ],
+    "app.term_closure": [
+        {"ancestor_key": 182, "term_id": "CL:0000182", "ancestor_id": "CL:0000182"},
+        {"ancestor_key": 0, "term_id": "CL:0000182", "ancestor_id": "CL:0000000"},
+        {"ancestor_key": 2107, "term_id": "CL:0000182", "ancestor_id": LIVER_ORGAN},
+        {"ancestor_key": 870, "term_id": "HGNC:870", "ancestor_id": "HGNC:870"},
+    ],
     "app.kg_node": [
+        {"id": "CL:0000000", "name": "cell", "category": "biolink:Cell"},
         {"id": "CHEBI:39501", "name": "trientine", "category": "biolink:ChemicalEntity"},
         {"id": "CL:0000182", "name": "hepatocyte", "category": "biolink:Cell"},
         {"id": WILSON, "name": "Wilson disease", "category": "biolink:Disease"},
@@ -291,6 +300,20 @@ def store(tmp_path_factory):
         con.execute(f"CREATE TABLE {name} AS SELECT * FROM read_json(?, format='newline_delimited')", [str(lines)])
     con.close()
     return DismechStore.open(str(path))
+
+
+def test_open_caps_memory_and_spills_to_a_directory_of_its_own(store, monkeypatch, tmp_path):
+    monkeypatch.setenv("DUCKSIM_TEMP_ROOT", str(tmp_path))
+    path = store.con.execute("SELECT path FROM duckdb_databases() WHERE database_name = 'dm'").fetchone()[0]
+    opened = DismechStore.open(path, memory_limit="256MB")
+    settings = dict(
+        opened.con.execute(
+            "SELECT name, value FROM duckdb_settings() WHERE name IN ('memory_limit', 'temp_directory')"
+        ).fetchall()
+    )
+    assert settings["memory_limit"] in ("256.0 MiB", "244.1 MiB")
+    assert Path(settings["temp_directory"]).parent == tmp_path
+    assert Path(settings["temp_directory"]).name.startswith(f"worker-{os.getpid()}-")
 
 
 def by_id(rows, key):
@@ -411,6 +434,22 @@ def test_term_diseases_one_row_per_disease(store):
     assert [p["hpo_id"] for p in row["leads_to"]] == [CIRRHOSIS]
     assert row["leads_to"][0]["diagnostic"] is True
     assert [(e["source"], e["target"]) for e in row["edges"]] == [(f"{N}Copper", f"{N}Cirrhosis")]
+    assert row["mechanisms"][0]["via"] == []
+
+
+@pytest.mark.parametrize("term", ["CL:0000000", LIVER_ORGAN])
+def test_term_diseases_rolls_up_subclasses_and_parts(store, term):
+    # hepatocyte is a cell, and part of the liver
+    result = store.term_diseases(term)
+    [row] = result["rows"]
+    assert row["disease_id"] == WILSON
+    assert [(m["name"], m["via"]) for m in row["mechanisms"]] == [("Copper", ["hepatocyte"])]
+    assert [p["hpo_id"] for p in row["leads_to"]] == [CIRRHOSIS]
+
+
+def test_term_diseases_label_comes_from_the_kg(store):
+    assert store.term_diseases("CL:0000000")["label"] == "cell"
+    assert store.term_diseases("CL:0099999")["total"] == 0
 
 
 def test_gene_profile_collapses_sources_and_attaches_mechanisms(store):

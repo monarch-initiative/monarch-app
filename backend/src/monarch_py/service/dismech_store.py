@@ -12,6 +12,7 @@ from pathlib import Path
 
 import duckdb
 
+from monarch_py.service.ducksim import worker_temp_directory
 from monarch_py.service.phenotype_profile import FREQUENCY_BAND_FLOOR, frequency_score, rank_key
 
 # numeric local id, matching the sort key the build uses
@@ -134,11 +135,14 @@ class DismechStore:
         self.release = con.execute("SELECT release FROM dm.core.release").fetchone()[0]
 
     @classmethod
-    def open(cls, path: str, memory_limit="1GB", threads=2):
+    def open(cls, path: str, memory_limit="512MB", threads=2):
         if not Path(path).exists():
             raise FileNotFoundError(path)
         con = duckdb.connect()
         con.execute(f"SET memory_limit = '{memory_limit.replace(chr(39), '')}'")
+        # Spill to a directory of this worker's own, as ducksim does: DuckDB's default is a
+        # relative ".tmp" shared by every gunicorn worker, whose spill files would collide.
+        con.execute(f"SET temp_directory = '{worker_temp_directory().replace(chr(39), chr(39) * 2)}'")
         con.execute(f"SET threads = {int(threads)}")
         con.execute(f"ATTACH '{str(path).replace(chr(39), chr(39) * 2)}' AS dm (READ_ONLY)")
         return cls(con)
@@ -467,14 +471,21 @@ class DismechStore:
     # diseases by mechanism term
 
     def term_diseases(self, term_id: str, limit: int | None = None, offset: int = 0) -> dict:
-        """diseases whose dismech mechanisms are annotated with a GO/CL/UBERON term, one row per disease.
+        """diseases whose dismech mechanisms are annotated with a GO/CL/UBERON term or anything under it
+        in the KG's closure (subclasses and parts), one row per disease.
 
         Each row carries the matching mechanisms, the phenotypes downstream of them, and the causal
-        edges from those mechanisms to those phenotypes, for one merged graph per disease.
+        edges from those mechanisms to those phenotypes, for one merged graph per disease. A mechanism
+        annotated only under the term names the terms it matched through in ``via``.
         """
         mechanisms = self._rows(
-            "SELECT mondo_id, disorder, disorder_file, node_id, node_name, list(DISTINCT slot ORDER BY slot) AS slots "
-            "FROM dm.core.descriptor WHERE term_id = $id GROUP BY ALL ORDER BY node_name",
+            "SELECT d.mondo_id, d.disorder, d.disorder_file, d.node_id, d.node_name, "
+            "list(DISTINCT d.slot ORDER BY d.slot) AS slots, bool_or(d.term_id = $id) AS direct, "
+            "coalesce(list(DISTINCT coalesce(d.term_label, d.term_id) ORDER BY coalesce(d.term_label, d.term_id)) "
+            "FILTER (WHERE d.term_id <> $id), []) AS via "
+            "FROM dm.core.descriptor d SEMI JOIN dm.app.term_closure c ON c.term_id = d.term_id "
+            f"AND c.ancestor_key IS NOT DISTINCT FROM {_ID_KEY} AND c.ancestor_id = $id "
+            "GROUP BY d.mondo_id, d.disorder, d.disorder_file, d.node_id, d.node_name ORDER BY d.node_name",
             {"id": term_id},
         )
         diseases = {}
@@ -488,12 +499,23 @@ class DismechStore:
                     "mechanisms": [],
                 },
             )
-            row["mechanisms"].append({"node_id": m["node_id"], "name": m["node_name"], "slots": m["slots"]})
+            row["mechanisms"].append(
+                {
+                    "node_id": m["node_id"],
+                    "name": m["node_name"],
+                    "slots": m["slots"],
+                    "via": [] if m["direct"] else m["via"],
+                }
+            )
         labels = self.kg_nodes({r["disease_id"] for r in diseases.values() if r["disease_id"]})
         for row in diseases.values():
             row["label"] = (labels.get(row["disease_id"]) or {}).get("name") or row["disorder"]
             row["slots"] = sorted({s for m in row["mechanisms"] for s in m["slots"]})
-        rows = sorted(diseases.values(), key=lambda r: (-len(r["mechanisms"]), r["label"].lower()))
+        # annotated with the term itself first, then through its subclasses or parts
+        rows = sorted(
+            diseases.values(),
+            key=lambda r: (-sum(not m["via"] for m in r["mechanisms"]), -len(r["mechanisms"]), r["label"].lower()),
+        )
         page = rows[offset : offset + limit if limit else None]
         self._downstream(page)
         node_ids = {m["node_id"] for r in page for m in r["mechanisms"]} | {

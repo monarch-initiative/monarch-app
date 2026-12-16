@@ -84,6 +84,9 @@ class Settings(BaseModel):
     # When set, pathographs are read from it instead of fetched from dismech_pathographs_url, and
     # the /dismech endpoints (phenotype profiles, treatments, mechanisms) are served. Unset = off.
     dismech_duckdb_path: str = os.getenv("DISMECH_DUCKDB_PATH", "")
+    # Per-worker buffer pool for dismech.duckdb, separate from ducksim's: every gunicorn worker
+    # opens its own connection, so workers x (ducksim + dismech) limits must fit the api VM.
+    dismech_memory_limit: str = os.getenv("DISMECH_MEMORY_LIMIT", "512MB")
 
 
 settings = Settings()
@@ -117,7 +120,7 @@ def dismech_store():
     from monarch_py.service.dismech_store import DismechStore
 
     return DismechStore.open(
-        settings.dismech_duckdb_path, memory_limit=settings.ducksim_memory_limit, threads=settings.ducksim_threads
+        settings.dismech_duckdb_path, memory_limit=settings.dismech_memory_limit, threads=settings.ducksim_threads
     )
 
 
