@@ -25,7 +25,7 @@ converter.prefix_map["NANDO"] = "http://identifiers.org/NANDO:"
 # TEMPORARY: prefixmaps expands MMRRC to identifiers.org/mmrrc/, which only accepts
 # digits, so MMRRC IDs with a distribution-centre suffix (e.g. MMRRC:042996-MU) 404.
 # The MMRRC catalog resolves both forms. Remove once the upstream fix is released:
-# https://github.com/linkml/prefixmaps/pull/89
+# https://github.com/linkml/prefixmaps/pull/90
 converter.prefix_map["MMRRC"] = "https://www.mmrrc.org/catalog/sds.php?mmrrc_id="
 converter.add_prefix(
     "phenopacket.store",
