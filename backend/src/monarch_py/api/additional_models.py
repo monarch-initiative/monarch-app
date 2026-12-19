@@ -64,12 +64,22 @@ class SemsimMetric(str, Enum):
 
 
 class SemsimSearchGroup(Enum):
+    """The entities a similarity search ranks. Requests may name a group by value ("Mouse Genes")
+    or by name ("MGI"). What each group selects (CURIE prefix, association category and annotation
+    corpus) is in `monarch_py.api.utils.similarity_utils.SEARCH_GROUP_SCOPES`."""
+
     HGNC = "Human Genes"
     MGI = "Mouse Genes"
     RGD = "Rat Genes"
     ZFIN = "Zebrafish Genes"
     WB = "C. Elegans Genes"
     MONDO = "Human Diseases"
+    # Genotype groups. Their names aren't CURIE prefixes: MGI, ZFIN and RGD mint genes and genotypes
+    # alike, so only ducksim, which filters on association category too, can serve them.
+    MGI_GENOTYPE = "Mouse Genotypes"
+    MMRRC = "Mouse Strains (MMRRC)"
+    ZFIN_GENOTYPE = "Zebrafish Genotypes"
+    RGD_GENOTYPE = "Rat Genotypes"
 
 
 class SemsimDirectionality(str, Enum):

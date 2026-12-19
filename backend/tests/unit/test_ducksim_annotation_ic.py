@@ -158,7 +158,7 @@ def test_api_search_with_annotation_ic(client):
 def test_api_search_without_a_corpus_is_a_bad_request(client):
     response = client.get("/search/A1/Human Genes?information_content=annotation")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "HGNC" in response.json()["detail"]
+    assert "hgnc_hp" in response.json()["detail"]
 
 
 def test_api_compare_with_annotation_ic(client):

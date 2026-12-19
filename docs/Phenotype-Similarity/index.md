@@ -1,6 +1,6 @@
 # Phenotype Similarity Settings
 
-Monarch's phenotype similarity tools score how well a set of phenotypes matches another set, or every gene or disease in a group.
+Monarch's phenotype similarity tools score how well a set of phenotypes matches another set, or every gene, disease or genotype in a group.
 They're available as the [Phenotype Similarity](https://monarchinitiative.org/search-phenotypes) pages, the [Phenogrid](../Phenogrid/index.md) widget, and the [`/semsim` API endpoints](../FastAPI/Endpoints/semsim.md).
 
 Every setting below has a default that reproduces Monarch's long-standing ranking.
@@ -12,7 +12,26 @@ The non-default values are experimental.
 2. **Each phenotype is matched** to its most similar phenotype on the other side.
 3. **The best-match scores are averaged** in the chosen [direction](#direction) to give the overall score.
 
-In a search, the "other side" is each gene or disease in the group. Every result reports both direction scores, so you can see how much of the query it covers and how much of it the query covers.
+In a search, the "other side" is each gene, disease or genotype in the group. Every result reports both direction scores, so you can see how much of the query it covers and how much of it the query covers.
+
+## Groups
+
+A search ranks the entities in one group. Pass the group by name (`Mouse Genotypes`) or by key (`MGI_GENOTYPE`).
+
+| Group | Key | Entities |
+|---|---|---|
+| Human Diseases | `MONDO` | Mondo diseases |
+| Human Genes | `HGNC` | HGNC genes |
+| Mouse Genes | `MGI` | MGI genes |
+| Rat Genes | `RGD` | RGD genes |
+| Zebrafish Genes | `ZFIN` | ZFIN genes |
+| C. Elegans Genes | `WB` | WormBase genes |
+| Mouse Genotypes | `MGI_GENOTYPE` | MGI genotypes |
+| Mouse Strains (MMRRC) | `MMRRC` | MMRRC strains |
+| Zebrafish Genotypes | `ZFIN_GENOTYPE` | ZFIN genotypes ("fish") |
+| Rat Genotypes | `RGD_GENOTYPE` | RGD genotypes |
+
+MGI, ZFIN and RGD use one CURIE prefix for both genes and genotypes, so a genotype group selects its entities by prefix and by association type. The DuckDB backend serves the genotype groups, whichever backend is configured.
 
 ## Settings
 
@@ -76,8 +95,12 @@ Annotation information content is computed during the knowledge graph build, sep
 | Rat Genes | RGD genes' MP phenotypes |
 | Zebrafish Genes | ZFIN genes' ZP phenotypes |
 | C. Elegans Genes | WormBase genes' WBPhenotype phenotypes |
+| Mouse Genotypes | MGI genotypes' MP phenotypes |
+| Mouse Strains (MMRRC) | MMRRC strains' MP phenotypes |
+| Zebrafish Genotypes | ZFIN genotypes' ZP phenotypes |
+| Rat Genotypes | RGD genotypes' MP phenotypes |
 
-A search uses the group it searches. Compare and multicompare need a `group` parameter to choose one, for example `group=Human Diseases`. If the knowledge graph has no annotation information content for that group, the API answers with a 400 error that lists the entity prefixes it has annotation information content for, such as `MONDO`.
+A search uses the group it searches. Compare and multicompare need a `group` parameter to choose one, for example `group=Human Diseases`. If the knowledge graph has no annotation information content for that group, the API answers with a 400 error that lists the annotation corpora it has, such as `mondo_hp`.
 
 ### Tie-break
 

@@ -21,7 +21,7 @@ from monarch_py.api.additional_models import (
     COMPARE_DIRECTIONALITY_TITLE,
 )
 from monarch_py.api.config import resolve_engine, semsim_service, solr
-from monarch_py.api.utils.similarity_utils import parse_similarity_prefix
+from monarch_py.api.utils.similarity_utils import SEMSIMIAN_GROUPS, resolve_search_group, search_group_scope
 from monarch_py.datamodels.category_enums import AssociationPredicate, EntityCategory
 from monarch_py.datamodels.model import SearchResults, SemsimSearchResult, SemsimSearchSettings
 from monarch_py.service.ducksim import AnnotationICUnavailable
@@ -60,9 +60,8 @@ def _compare_backend(engine, information_content, group, directionality=SemsimDi
             raise HTTPException(
                 status_code=400, detail="information_content=annotation needs a group, e.g. group=Human Diseases"
             )
-        group_value = group.value if hasattr(group, "value") else group
         extra["information_content"] = SemsimInformationContent.ANNOTATION
-        extra["group_prefix"] = parse_similarity_prefix(group_value)
+        extra["corpus"] = search_group_scope(group).corpus
     engine_name = "ducksim" if extra else resolve_engine(engine)
     return engine_name, (semsim_service("ducksim") if extra else semsim_service(engine)), extra
 
@@ -70,7 +69,7 @@ def _compare_backend(engine, information_content, group, directionality=SemsimDi
 def _run_search(
     *,
     termset: List[str],
-    group: str,
+    group: SemsimSearchGroup,
     metric: SemsimMetric,
     directionality: SemsimDirectionality,
     limit: int,
@@ -80,18 +79,25 @@ def _run_search(
     """Run a search on the right backend and attach direction scores and the settings used.
 
     Ducksim-only settings are passed to the backend only when they differ from their defaults, so
-    a request that sets none of them calls either backend exactly as before.
+    a request that sets none of them calls either backend exactly as before. A group semsimian
+    can't search (it takes a bare CURIE prefix; genotype groups need a category filter too) is
+    served by ducksim, like a ducksim-only setting.
     """
+    search_group = resolve_search_group(group)
     requested = {name: ducksim_settings.get(name, default) for name, default in DUCKSIM_SEARCH_SETTINGS.items()}
     if requested["tie_break"] != SemsimTieBreak.FREQUENCY:
         # default_frequency only matters to the frequency tie-break; alone it must not change the engine
         requested["default_frequency"] = DUCKSIM_SEARCH_SETTINGS["default_frequency"]
     non_default = {name: value for name, value in requested.items() if value != DUCKSIM_SEARCH_SETTINGS[name]}
-    engine_name = "ducksim" if non_default else resolve_engine(engine)
+    ducksim_only_group = search_group not in SEMSIMIAN_GROUPS
+    engine_name = "ducksim" if non_default or ducksim_only_group else resolve_engine(engine)
+    if engine_name == "ducksim":
+        # the group's exact scope; semsimian gets the bare prefix it understands
+        non_default["scope"] = search_group_scope(search_group)
     results = _bad_request_if_unavailable(
         lambda: semsim_service(engine_name).search(
             termset=termset,
-            prefix=parse_similarity_prefix(group),
+            prefix=search_group.name,
             metric=metric,
             directionality=directionality,
             limit=limit,
@@ -119,7 +125,8 @@ def autocomplete(
     ),
 ) -> SearchResults:
     """
-    Autocomplete for semantic similarity lookups, prioritizes entities which have direct phenotype associations.
+    Autocomplete for semantic similarity lookups: diseases, genes, genotypes and phenotypes, prioritizing
+    entities which have direct phenotype associations.
     Note: This API endpoint is experimental and may evolve or disappear over time.
 
     Args:
@@ -130,7 +137,12 @@ def autocomplete(
     """
     response = solr().autocomplete(
         q=q,
-        category=[EntityCategory.DISEASE, EntityCategory.GENE, EntityCategory.PHENOTYPIC_FEATURE],
+        category=[
+            EntityCategory.DISEASE,
+            EntityCategory.GENE,
+            EntityCategory.GENOTYPE,
+            EntityCategory.PHENOTYPIC_FEATURE,
+        ],
         prioritized_predicates=[AssociationPredicate.HAS_PHENOTYPE],
     )
     return response
@@ -319,7 +331,7 @@ def _post_search(request: SemsimSearchRequest, engine: Optional[str] = EnginePar
     """
     return _run_search(
         termset=request.termset,
-        group=request.group.value,
+        group=request.group,
         metric=request.metric,
         directionality=request.directionality,
         limit=request.limit,
