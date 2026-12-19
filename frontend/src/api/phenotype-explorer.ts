@@ -244,6 +244,7 @@ const getPhenotypeAssociations = async (id = "") => {
     category: [
       "biolink:GeneToPhenotypicFeatureAssociation",
       "biolink:DiseaseToPhenotypicFeatureAssociation",
+      "biolink:GenotypeToPhenotypicFeatureAssociation",
     ],
     limit: 500,
     direct: true,
@@ -351,6 +352,10 @@ export const groups = [
   "Rat Genes",
   "Zebrafish Genes",
   "C. Elegans Genes",
+  "Mouse Genotypes",
+  "Mouse Strains (MMRRC)",
+  "Zebrafish Genotypes",
+  "Rat Genotypes",
 ] as const;
 
 export type Group = (typeof groups)[number];

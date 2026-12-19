@@ -11,6 +11,7 @@ from monarch_py.api.additional_models import (
     SemsimSearchMode,
 )
 from monarch_py.api.semsim import router
+from monarch_py.api.utils.similarity_utils import SEARCH_GROUP_SCOPES, SEMSIMIAN_GROUPS
 from monarch_py.datamodels.category_enums import AssociationPredicate, EntityCategory
 from monarch_py.datamodels.model import Entity, SemsimSearchResult
 
@@ -23,7 +24,12 @@ def test_autocomplete_params(mock_autocomplete, autocomplete):
     client.get(f"/autocomplete?q=heart")
     mock_autocomplete.assert_called_with(
         q="heart",
-        category=[EntityCategory.DISEASE, EntityCategory.GENE, EntityCategory.PHENOTYPIC_FEATURE],
+        category=[
+            EntityCategory.DISEASE,
+            EntityCategory.GENE,
+            EntityCategory.GENOTYPE,
+            EntityCategory.PHENOTYPIC_FEATURE,
+        ],
         prioritized_predicates=[AssociationPredicate.HAS_PHENOTYPE],
     )
 
@@ -161,6 +167,7 @@ def test_ducksim_only_setting_routes_to_ducksim(mock_semsim_service):
         directionality=SemsimDirectionality.BIDIRECTIONAL,
         limit=10,
         search_mode=SemsimSearchMode.FULL,
+        scope=SEARCH_GROUP_SCOPES[SemsimSearchGroup.HGNC],
     )
 
 
@@ -245,3 +252,44 @@ def test_bidirectional_multicompare_keeps_the_configured_backend(mock_semsim_ser
     mock_semsim_service.assert_called_once_with("semsimian")
     assert mock_semsim_service.return_value.multi_compare.call_args.kwargs == {}
     assert response.json()[0]["search_settings"]["engine"] == "semsimian"
+
+
+def test_every_search_group_has_a_scope():
+    """A group added to the enum without a scope would 500 on every search."""
+    assert set(SEARCH_GROUP_SCOPES) == set(SemsimSearchGroup)
+
+
+def test_semsimian_groups_are_bare_prefixes():
+    """semsimian receives the group's name as a CURIE prefix, so only groups whose name is the one
+    prefix they select may go to it."""
+    for group in SEMSIMIAN_GROUPS:
+        assert SEARCH_GROUP_SCOPES[group].prefixes == (group.name,)
+
+
+@pytest.mark.parametrize("group", [g for g in SemsimSearchGroup if g not in SEMSIMIAN_GROUPS], ids=lambda g: g.name)
+@patch("monarch_py.api.semsim.semsim_service")
+def test_genotype_group_routes_to_ducksim_with_its_scope(mock_semsim_service, group):
+    """semsimian can't tell an MGI gene from an MGI genotype, so a genotype group is served by
+    ducksim, with the group's scope, even when semsimian is asked for."""
+    mock_semsim_service.return_value.search.return_value = []
+    response = client.get(f"/search/HP:123/{group.value}?engine=semsimian")
+    assert response.status_code == status.HTTP_200_OK
+    mock_semsim_service.assert_called_once_with("ducksim")
+    kwargs = mock_semsim_service.return_value.search.call_args.kwargs
+    assert kwargs["scope"] == SEARCH_GROUP_SCOPES[group]
+    assert kwargs["scope"].association_categories == ("biolink:GenotypeToPhenotypicFeatureAssociation",)
+
+
+@patch("monarch_py.api.semsim.semsim_service")
+def test_post_search_accepts_a_genotype_group_by_name(mock_semsim_service):
+    mock_semsim_service.return_value.search.return_value = []
+    response = client.post("/search/", json={"termset": ["MP:1"], "group": "Mouse Strains (MMRRC)"})
+    assert response.status_code == status.HTTP_200_OK
+    assert mock_semsim_service.return_value.search.call_args.kwargs["scope"].prefixes == ("MMRRC",)
+
+
+@patch("monarch_py.api.semsim.semsim_service")
+def test_annotation_compare_uses_the_groups_corpus(mock_semsim_service):
+    client.get("/compare/MP:1/MP:2?information_content=annotation&group=Mouse Genotypes")
+    mock_semsim_service.assert_called_once_with("ducksim")
+    assert mock_semsim_service.return_value.compare.call_args.kwargs["corpus"] == "mgi_genotype_mp"

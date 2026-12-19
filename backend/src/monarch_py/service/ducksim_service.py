@@ -25,7 +25,7 @@ from monarch_py.datamodels.model import (
     TermSetPairwiseSimilarity,
 )
 from monarch_py.service.curie_service import converter
-from monarch_py.service.ducksim import Ducksim
+from monarch_py.service.ducksim import Ducksim, EntityScope
 
 
 # Multicompare scores each object set as the entity, like a search result, but the entity's
@@ -57,10 +57,11 @@ class DucksimService:
         information_content: SemsimInformationContent = SemsimInformationContent.ONTOLOGY,
         group_prefix: Optional[str] = None,
         directionality: SemsimDirectionality = SemsimDirectionality.BIDIRECTIONAL,
+        corpus: Optional[str] = None,
     ) -> TermSetPairwiseSimilarity:
-        """`group_prefix` (e.g. "MONDO") picks the annotation corpus when information_content is
-        annotation; ontology IC ignores it. `directionality` picks which best matches
-        `average_score` averages."""
+        """`corpus` (e.g. "mondo_hp"), or else the one corpus annotating `group_prefix` entities,
+        is the annotation corpus when information_content is annotation; ontology IC ignores both.
+        `directionality` picks which best matches `average_score` averages."""
         result = self.engine.termset_pairwise_similarity(
             subjects,
             objects,
@@ -68,12 +69,13 @@ class DucksimService:
             direction=SemsimDirectionality(directionality).value,
             information_content=str(information_content),
             corpus_prefix=group_prefix,
+            corpus=corpus,
         )
         lab = self.engine.labels(self._referenced_ids(result))
         return self._to_model(result, lab)
 
     def multi_compare(
-        self, request: SemsimMultiCompareRequest, group_prefix: Optional[str] = None
+        self, request: SemsimMultiCompareRequest, group_prefix: Optional[str] = None, corpus: Optional[str] = None
     ) -> List[SemsimSearchResult]:
         """Compare `request.subjects` (the query) with each object set (an entity). `directionality`
         means what it does in search: subject_to_object averages the entity's phenotypes' best
@@ -88,6 +90,7 @@ class DucksimService:
                 information_content=request.information_content,
                 group_prefix=group_prefix,
                 directionality=direction,
+                corpus=corpus,
             )
             results.append(
                 SemsimSearchResult(
@@ -111,7 +114,10 @@ class DucksimService:
         information_content: SemsimInformationContent = SemsimInformationContent.ONTOLOGY,
         tie_break: SemsimTieBreak = SemsimTieBreak.NONE,
         default_frequency: float = DEFAULT_FREQUENCY,
+        scope: Optional[EntityScope] = None,
     ) -> List[SemsimSearchResult]:
+        # `scope` names the group's entities exactly (prefix + association category + corpus); a bare
+        # `prefix` without one means every entity with that CURIE prefix.
         # Hybrid (the default) matches the semsimian server. Full scores every entity in the group,
         # so a richly annotated entity can't be dropped by hybrid's Jaccard prefilter (see engine).
         # The engine ranks and enriches the whole page in a constant number of DuckDB queries (no
@@ -127,6 +133,7 @@ class DucksimService:
             information_content=str(information_content),
             tie_break=str(tie_break),
             default_frequency=default_frequency,
+            scope=scope,
         )
         if not page:
             return []
