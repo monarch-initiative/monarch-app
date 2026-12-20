@@ -148,7 +148,7 @@ def parse_associations(
                 logger.error(f"Validation error for {doc}")
                 raise
             association.provided_by_link = (
-                get_provided_by_link(association.provided_by) if association.provided_by else []
+                get_provided_by_link(association.provided_by) if association.provided_by else None
             )
             association.has_evidence_links = (
                 get_links_for_field(association.has_evidence) if association.has_evidence else []
@@ -269,7 +269,7 @@ def parse_association_table(
             direction = get_association_direction(entity, doc)
             association = DirectionalAssociation(**doc, direction=direction)
             association.provided_by_link = (
-                get_provided_by_link(association.provided_by) if association.provided_by else []
+                get_provided_by_link(association.provided_by) if association.provided_by else None
             )
             association.has_evidence_links = (
                 get_links_for_field(association.has_evidence) if association.has_evidence else []
