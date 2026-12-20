@@ -14,8 +14,9 @@ Annotation IC (optional): monarch-ingest also bakes annotation-based IC for each
 (koza's `annotation-information-content`: IC(t) = log2(N / n(t)), n(t) = distinct entities annotated
 to t or a descendant, N = distinct annotated entities) into one table, `annotation_information_content`
 (corpus, term, ic), and lists the corpora in `pheno_comparison_corpora`. ducksim exposes each corpus as
-an IC view keyed by its subject prefix. These tables are optional: a KG without them serves ontology IC
-as before, and a request for annotation IC gets `AnnotationICUnavailable`.
+an IC view, named by corpus key (see `EntityScope.corpus`) and, where unambiguous, by subject prefix.
+These tables are optional: a KG without them serves ontology IC as before, and a request for
+annotation IC gets `AnnotationICUnavailable`.
 
 Metric definitions:  IC(t) = -log2(freq/N) (freq = #closure triples with t as object, N = #distinct
 objects); closure is reflexive; Jaccard = |anc(a)∩anc(b)| / |anc(a)∪anc(b)|; Resnik = max IC over
@@ -33,7 +34,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from statistics import mean
-from typing import NamedTuple
+from typing import NamedTuple, Optional, Tuple
 
 import duckdb
 
@@ -50,6 +51,27 @@ _SQL_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 class AnnotationICUnavailable(LookupError):
     """Annotation IC was requested for a corpus the attached KG has no annotation IC for."""
+
+
+# Association categories of the entity -> phenotype edges search ranks over.
+GENE_TO_PHENOTYPE = "biolink:GeneToPhenotypicFeatureAssociation"
+DISEASE_TO_PHENOTYPE = "biolink:DiseaseToPhenotypicFeatureAssociation"
+GENOTYPE_TO_PHENOTYPE = "biolink:GenotypeToPhenotypicFeatureAssociation"
+SEARCH_ASSOCIATION_CATEGORIES = (GENE_TO_PHENOTYPE, DISEASE_TO_PHENOTYPE, GENOTYPE_TO_PHENOTYPE)
+
+
+class EntityScope(NamedTuple):
+    """The entities a search ranks, and the annotation corpus that scores them.
+
+    A CURIE prefix alone can't name a group: MGI mints mouse genes and mouse genotypes alike, and
+    ZFIN and RGD do the same. So an entity is in scope when its CURIE prefix is in `prefixes` and
+    its phenotype edge has one of `association_categories` (None: any category the engine loads).
+    `corpus` is the `annotation_information_content` corpus key annotation IC uses for this scope.
+    """
+
+    prefixes: Tuple[str, ...]
+    association_categories: Optional[Tuple[str, ...]] = None
+    corpus: Optional[str] = None
 
 
 # Tie-breaks for search ranking. "frequency" orders equal scores by how frequent the matched
@@ -152,11 +174,11 @@ def _dedupe(seq):
 class Ducksim:
     """Semantic-similarity engine over `monarch-kg.duckdb` (closure + edges), computed in DuckDB."""
 
-    # entity->phenotype associations for search, from the KG `edges` table
+    # entity->phenotype associations for search, from the KG `edges` table. `category` stays on the
+    # view so a search scope can tell an MGI gene's edges from an MGI genotype's (see EntityScope).
     DEFAULT_ASSOCIATIONS = (
-        "SELECT subject AS entity, object AS phenotype FROM src.edges "
-        "WHERE category IN ('biolink:GeneToPhenotypicFeatureAssociation',"
-        "'biolink:DiseaseToPhenotypicFeatureAssociation') "
+        "SELECT subject AS entity, object AS phenotype, category FROM src.edges "
+        f"WHERE category IN ({_quote_list(SEARCH_ASSOCIATION_CATEGORIES)}) "
         "AND predicate = 'biolink:has_phenotype' "
         # keep everything that isn't explicitly negated. `negated` is a VARCHAR today ('True'/'False'/
         # NULL), but try_cast-to-BOOLEAN keeps this correct across casing and a future boolean column;
@@ -248,20 +270,25 @@ class Ducksim:
         self.con.execute(f"CREATE VIEW _clo AS SELECT s, o FROM ({source_sql}) WHERE p IN ({preds})")
         self._require_baked("information_content")
         self.con.execute("CREATE VIEW _ic AS SELECT term, ic FROM src.information_content")
-        self.annotation_ic_views = self._define_annotation_ic()
+        self.annotation_ic_corpora, self.annotation_ic_views, self._ambiguous_ic_prefixes = self._define_annotation_ic()
         self.has_search = False
 
-    def _define_annotation_ic(self) -> dict:
-        """{subject prefix -> IC view} for every annotation-IC corpus the KG lists. View definitions
-        only: the IC is baked in the KG build, so nothing is computed here. Missing or malformed
-        metadata leaves annotation IC unavailable rather than failing the worker."""
+    def _define_annotation_ic(self):
+        """({corpus -> IC view}, {subject prefix -> IC view}, {prefixes several corpora share}) for
+        every annotation-IC corpus the KG lists. View definitions only: the IC is baked in the KG
+        build, so nothing is computed here. Missing or malformed metadata leaves annotation IC
+        unavailable rather than failing the worker.
+
+        A prefix several corpora annotate (MGI: mouse genes in mgi_mp, genotypes in mgi_genotype_mp)
+        names no corpus on its own, so it is left out of the prefix map rather than resolved to
+        whichever corpus sorts first; a caller has to name the corpus (EntityScope.corpus)."""
         if not self._baked(ANNOTATION_IC_CORPUS_TABLE) or not self._baked(ANNOTATION_IC_TABLE):
-            return {}
+            return {}, {}, set()
         rows = self.con.execute(
             f"SELECT corpus, subject_prefixes FROM src.{ANNOTATION_IC_CORPUS_TABLE} "
             f"WHERE corpus IN (SELECT DISTINCT corpus FROM src.{ANNOTATION_IC_TABLE}) ORDER BY corpus"
         ).fetchall()
-        views = {}
+        corpora, by_prefix = {}, {}
         for corpus, subject_prefixes in rows:
             if not corpus or not _SQL_IDENTIFIER.match(corpus):
                 continue
@@ -269,20 +296,36 @@ class Ducksim:
             self.con.execute(
                 f"CREATE VIEW {view} AS SELECT term, ic FROM src.{ANNOTATION_IC_TABLE} WHERE corpus = '{corpus}'"
             )
+            corpora[corpus] = view
             for prefix in subject_prefixes or []:
-                views.setdefault(prefix, view)
-        return views
+                by_prefix.setdefault(prefix, []).append(view)
+        views = {prefix: found[0] for prefix, found in by_prefix.items() if len(found) == 1}
+        ambiguous = {prefix for prefix, found in by_prefix.items() if len(found) > 1}
+        return corpora, views, ambiguous
 
-    def ic_view(self, information_content=ONTOLOGY_IC, prefix=None) -> str:
-        """The IC view a request scores with. Annotation IC comes from the corpus whose annotated
-        entities have CURIE prefix `prefix` (the search group, or the compare `group`)."""
+    def ic_view(self, information_content=ONTOLOGY_IC, prefix=None, *, corpus=None) -> str:
+        """The IC view a request scores with. Annotation IC comes from `corpus` when given (a
+        search group's scope names it), else from the one corpus annotating `prefix` entities."""
         source = str(information_content or ONTOLOGY_IC).lower()
         if source == ONTOLOGY_IC:
             return "_ic"
         if source != ANNOTATION_IC:
             raise ValueError(f"unknown information_content {information_content!r}")
+        if corpus:
+            view = self.annotation_ic_corpora.get(corpus)
+            if view is None:
+                available = ", ".join(sorted(self.annotation_ic_corpora)) or "none"
+                raise AnnotationICUnavailable(
+                    f"this KG has no annotation information content for the {corpus} corpus "
+                    f"(available: {available}). It is built by monarch-ingest; see #1475."
+                )
+            return view
         if not prefix:
             raise AnnotationICUnavailable("annotation information content needs a group to choose its corpus")
+        if prefix in self._ambiguous_ic_prefixes:
+            raise AnnotationICUnavailable(
+                f"several annotation corpora annotate {prefix} entities; name the corpus to use"
+            )
         view = self.annotation_ic_views.get(prefix)
         if view is None:
             available = ", ".join(sorted(self.annotation_ic_views)) or "none"
@@ -291,6 +334,33 @@ class Ducksim:
                 f"(available: {available}). It is built by monarch-ingest; see #1475."
             )
         return view
+
+    @staticmethod
+    def _scope(prefix=None, scope=None) -> Optional[EntityScope]:
+        """The scope a call names: an explicit `scope` wins; a bare `prefix` is every entity with
+        that CURIE prefix, whatever its association category."""
+        if scope is not None:
+            return scope
+        return EntityScope(prefixes=(prefix,)) if prefix else None
+
+    @staticmethod
+    def _scope_condition(scope: Optional[EntityScope], alias="") -> str:
+        """SQL condition on `_assoc` rows (columns entity, category) for the entities in `scope`."""
+        if scope is None:
+            return "true"
+        col = f"{alias}." if alias else ""
+        conds = []
+        if scope.prefixes:
+            conds.append(f"split_part({col}entity, ':', 1) IN ({_quote_list(scope.prefixes)})")
+        if scope.association_categories:
+            conds.append(f"{col}category IN ({_quote_list(scope.association_categories)})")
+        return " AND ".join(conds) or "true"
+
+    def _scope_ic_view(self, information_content, scope: Optional[EntityScope]) -> str:
+        if scope is not None and scope.corpus:
+            return self.ic_view(information_content, corpus=scope.corpus)
+        prefix = scope.prefixes[0] if scope is not None and len(scope.prefixes) == 1 else None
+        return self.ic_view(information_content, prefix)
 
     def _define_associations(self, assoc_sql):
         self.con.execute(f"CREATE VIEW _assoc AS {assoc_sql}")
@@ -354,16 +424,16 @@ class Ducksim:
         ).fetchall()
         return {i: name for i, name in rows}
 
-    def entity_phenotypes_batch(self, entity_ids) -> dict:
+    def entity_phenotypes_batch(self, entity_ids, scope: Optional[EntityScope] = None) -> dict:
         """{entity -> [phenotype, ...]} for many entities in one query — enriches a whole search page
-        without a per-entity round-trip."""
+        without a per-entity round-trip. `scope` keeps only the edges the search ranked on."""
         ids = _dedupe(e for e in entity_ids if e)
         if not ids:
             return {}
         # ORDER BY for a deterministic, reproducible best-match tie-break.
         rows = self._read(
             f"SELECT DISTINCT entity, phenotype FROM _assoc "
-            f"WHERE entity IN (SELECT unnest([{_quote_list(ids)}]::VARCHAR[])) "
+            f"WHERE entity IN (SELECT unnest([{_quote_list(ids)}]::VARCHAR[])) AND {self._scope_condition(scope)} "
             f"ORDER BY entity, phenotype"
         ).fetchall()
         out = {}
@@ -476,6 +546,7 @@ class Ducksim:
         direction="bidirectional",
         information_content=ONTOLOGY_IC,
         corpus_prefix=None,
+        corpus=None,
     ) -> dict:
         """Full pairwise-similarity result (matches semsimian's TermSetPairwiseSimilarity shape):
         per-term best matches with subsumer + similarity detail, the average_score, and best_score.
@@ -483,11 +554,12 @@ class Ducksim:
 
         `direction` selects how the per-term best matches collapse into average_score, so it lines up
         with the search ranking: subject_to_object = mean over subject terms, object_to_subject =
-        mean over object terms, bidirectional = mean of the two."""
+        mean over object terms, bidirectional = mean of the two. Annotation IC reads `corpus`, or
+        the one corpus annotating `corpus_prefix` entities."""
         spec = _METRICS.get(metric.lower())
         if spec is None:
             raise ValueError(f"unknown metric {metric!r}")
-        ic_view = self.ic_view(information_content, corpus_prefix)
+        ic_view = self.ic_view(information_content, corpus_prefix, corpus=corpus)
         subj, obj = _dedupe(subjects), _dedupe(objects)
         pairs = self._all_pairs_detail(subj, obj, ic_view)
         return self._shape_comparison(subj, obj, pairs, spec.detail_key, metric, direction)
@@ -538,7 +610,7 @@ class Ducksim:
         default_frequency=DEFAULT_FREQUENCY,
     ):
         """Score entities passing `entity_filter` by termset best-match-average — one DuckDB query.
-        Shared by full_search (filter = prefix) and hybrid_search (Flat candidates). `direction`:
+        Shared by full_search (filter = scope) and hybrid_search (Flat candidates). `direction`:
         the entity is the subject, so subject_to_object = entity->query (dir1), object_to_subject =
         query->entity (dir2), bidirectional = mean."""
         if not self.has_search:
@@ -628,12 +700,14 @@ class Ducksim:
         information_content=ONTOLOGY_IC,
         tie_break=NO_TIE_BREAK,
         default_frequency=DEFAULT_FREQUENCY,
+        scope: Optional[EntityScope] = None,
     ):
-        """Score every entity (optionally restricted to CURIE `prefix`) by the termset
-        best-match-average — one DuckDB query. Matches semsimian's Full mode; more accurate than
-        Hybrid (no Jaccard prefilter dropping true-top entities)."""
-        ic_view = self.ic_view(information_content, prefix)
-        ef = f"WHERE split_part(entity, ':', 1) = {_quote_list([prefix])}" if prefix else ""
+        """Score every entity in `scope` (or with CURIE `prefix`; neither: every entity) by the
+        termset best-match-average — one DuckDB query. Matches semsimian's Full mode; more accurate
+        than Hybrid (no Jaccard prefilter dropping true-top entities)."""
+        scope = self._scope(prefix, scope)
+        ic_view = self._scope_ic_view(information_content, scope)
+        ef = f"WHERE {self._scope_condition(scope)}"
         return self._termset_search(
             query_terms, metric, ef, limit, direction, ic_view, tie_break=tie_break, default_frequency=default_frequency
         )
@@ -649,27 +723,31 @@ class Ducksim:
         information_content=ONTOLOGY_IC,
         tie_break=NO_TIE_BREAK,
         default_frequency=DEFAULT_FREQUENCY,
+        scope: Optional[EntityScope] = None,
     ):
         """Hybrid search — semsimian's production mode: cheap Jaccard prefilter then termset rerank,
         as one query over the candidate set. (The Jaccard prefilter is direction-agnostic; the
         rerank honors `direction`.)"""
-        ic_view = self.ic_view(information_content, prefix)  # validate before the prefilter runs
-        flat = self._flat(query_terms, prefix)
+        scope = self._scope(prefix, scope)
+        ic_view = self._scope_ic_view(information_content, scope)  # validate before the prefilter runs
+        flat = self._flat(query_terms, scope)
         if not flat:
             return []
         scores = sorted({j for _, j in flat}, reverse=True)
         k = max(math.ceil((limit / 1000.0) * len(scores)), limit)
         cutoff = scores[k] if k < len(scores) else scores[-1]
         candidates = [e for e, j in flat if j >= cutoff]
-        ef = f"WHERE entity IN (SELECT unnest([{_quote_list(candidates)}]::VARCHAR[]))"
+        ef = (
+            f"WHERE entity IN (SELECT unnest([{_quote_list(candidates)}]::VARCHAR[])) "
+            f"AND {self._scope_condition(scope)}"
+        )
         return self._termset_search(
             query_terms, metric, ef, limit, direction, ic_view, tie_break=tie_break, default_frequency=default_frequency
         )
 
-    def _flat(self, query_terms, prefix):
-        """Cheap set-Jaccard ranking of all (prefix) entities vs the query — Hybrid's candidate gen."""
+    def _flat(self, query_terms, scope: Optional[EntityScope] = None):
+        """Cheap set-Jaccard ranking of all entities in `scope` vs the query — Hybrid's candidate gen."""
         Q = _quote_list(set(query_terms))
-        pfilter = f"AND split_part(i.entity, ':', 1) = {_quote_list([prefix])}" if prefix else ""
         return self._read(
             f"""
             WITH qt(t) AS (SELECT unnest([{Q}]::VARCHAR[])),
@@ -677,10 +755,11 @@ class Ducksim:
                  qn AS (SELECT count(*) AS n FROM q_anc),
                  inter AS (SELECT a.entity, count(DISTINCT c.o) AS inter
                            FROM _assoc a JOIN _clo c ON c.s = a.phenotype JOIN q_anc q ON q.a = c.o
+                           WHERE {self._scope_condition(scope, "a")}
                            GROUP BY a.entity)
             SELECT i.entity, i.inter::DOUBLE / ((SELECT n FROM qn) + e.pn - i.inter) AS jaccard
             FROM inter i JOIN _esize e ON e.entity = i.entity
-            WHERE true {pfilter} ORDER BY jaccard DESC, i.entity
+            ORDER BY jaccard DESC, i.entity
         """
         ).fetchall()
 
@@ -698,33 +777,36 @@ class Ducksim:
         information_content=ONTOLOGY_IC,
         tie_break=NO_TIE_BREAK,
         default_frequency=DEFAULT_FREQUENCY,
+        scope: Optional[EntityScope] = None,
     ):
         """All-DuckDB search: rank entities (Hybrid by default; Full when `mode="full"`), then enrich
         the whole page with full termset detail in a constant number of queries — independent of
         `limit`, no per-result round-trips. Returns [(entity_id, score, comparison)] where
         `comparison` matches `termset_pairwise_similarity`'s shape (the entity's phenotypes are the
         subjects, the query terms the objects — so `comparison["average_score"]` equals `score`).
-        Labels and entity hydration are added by the caller (also batched). `information_content`
-        is "ontology" or "annotation"; annotation IC uses the corpus of `prefix` entities."""
+        Labels and entity hydration are added by the caller (also batched). `scope` (or a bare
+        `prefix`) says which entities to rank; `information_content` is "ontology" or "annotation",
+        and annotation IC uses the scope's corpus."""
         spec = _METRICS.get(metric.lower())
         if spec is None:
             raise ValueError(f"unknown metric {metric!r}")
-        ic_view = self.ic_view(information_content, prefix)
+        scope = self._scope(prefix, scope)
+        ic_view = self._scope_ic_view(information_content, scope)
         ranker = self.full_search if mode == "full" else self.hybrid_search
         ranked = ranker(
             query_terms,
             limit=limit,
             metric=metric,
-            prefix=prefix,
             direction=direction,
             information_content=information_content,
             tie_break=tie_break,
             default_frequency=default_frequency,
+            scope=scope,
         )
         if not ranked:
             return []
         entity_ids = [e for e, _ in ranked]
-        pheno_by_entity = self.entity_phenotypes_batch(entity_ids)
+        pheno_by_entity = self.entity_phenotypes_batch(entity_ids, scope)
         obj = _dedupe(query_terms)
         # every phenotype across the page, scored against the query once (single DuckDB query); each
         # entity then reuses the relevant slice of this `pairs` map when shaped below.
