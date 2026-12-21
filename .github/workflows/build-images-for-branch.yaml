@@ -3,6 +3,8 @@ on:
   push:
     branches:
       - issue-982-about-dropdown
+      # temporary: beta test stack for PR #1496 -- remove before merging
+      - dismech-integrations
 
 # This job uses RafikFarhad's GitHub action to build and
 # push a docker image to a specified GCP repository
