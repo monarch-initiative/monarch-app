@@ -4,15 +4,15 @@ from enum import Enum
 class EntityCategory(Enum):
     """Entity categories"""
 
-    GENE = "biolink:Gene"
     SEQUENCE_VARIANT = "biolink:SequenceVariant"
+    GENE = "biolink:Gene"
     GENOTYPE = "biolink:Genotype"
     PHENOTYPIC_FEATURE = "biolink:PhenotypicFeature"
     CLINICAL_MEASUREMENT = "biolink:ClinicalMeasurement"
     ANATOMICAL_ENTITY = "biolink:AnatomicalEntity"
     DISEASE = "biolink:Disease"
-    NAMED_THING = "biolink:NamedThing"
     BIOLOGICAL_PROCESS = "biolink:BiologicalProcess"
+    NAMED_THING = "biolink:NamedThing"
     PROTEIN = "biolink:Protein"
     CHEMICAL_ENTITY = "biolink:ChemicalEntity"
     PATHWAY = "biolink:Pathway"
@@ -23,6 +23,7 @@ class EntityCategory(Enum):
     ORGANISM_TAXON = "biolink:OrganismTaxon"
     MOLECULAR_ENTITY = "biolink:MolecularEntity"
     LIFE_STAGE = "biolink:LifeStage"
+    DRUG = "biolink:Drug"
 
 
 class AssociationCategory(Enum):
@@ -48,10 +49,17 @@ class AssociationCategory(Enum):
     VARIANT_TO_GENE_ASSOCIATION = "biolink:VariantToGeneAssociation"
     DISEASE_TO_PHENOTYPIC_FEATURE_ASSOCIATION = "biolink:DiseaseToPhenotypicFeatureAssociation"
     GENE_TO_PATHWAY_ASSOCIATION = "biolink:GeneToPathwayAssociation"
-    CASE_TO_PHENOTYPIC_FEATURE_ASSOCIATION = "biolink:CaseToPhenotypicFeatureAssociation"
     VARIANT_TO_DISEASE_ASSOCIATION = "biolink:VariantToDiseaseAssociation"
+    CASE_TO_PHENOTYPIC_FEATURE_ASSOCIATION = "biolink:CaseToPhenotypicFeatureAssociation"
     GENOTYPE_TO_VARIANT_ASSOCIATION = "biolink:GenotypeToVariantAssociation"
     CHEMICAL_ENTITY_TO_PATHWAY_ASSOCIATION = "biolink:ChemicalEntityToPathwayAssociation"
+    CHEMICAL_OR_DRUG_OR_TREATMENT_TO_DISEASE_OR_PHENOTYPIC_FEATURE_ASSOCIATION = (
+        "biolink:ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation"
+    )
+    CAUSAL_GENE_TO_DISEASE_ASSOCIATION = "biolink:CausalGeneToDiseaseAssociation"
+    CHEMICAL_ENTITY_TO_DISEASE_OR_PHENOTYPIC_FEATURE_ASSOCIATION = (
+        "biolink:ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation"
+    )
     GENOTYPE_TO_DISEASE_ASSOCIATION = "biolink:GenotypeToDiseaseAssociation"
     CASE_TO_DISEASE_ASSOCIATION = "biolink:CaseToDiseaseAssociation"
     CASE_TO_GENE_ASSOCIATION = "biolink:CaseToGeneAssociation"
@@ -59,20 +67,17 @@ class AssociationCategory(Enum):
         "biolink:DiseaseOrPhenotypicFeatureToGeneticInheritanceAssociation"
     )
     CORRELATED_GENE_TO_DISEASE_ASSOCIATION = "biolink:CorrelatedGeneToDiseaseAssociation"
-    CAUSAL_GENE_TO_DISEASE_ASSOCIATION = "biolink:CausalGeneToDiseaseAssociation"
     DISEASE_OR_PHENOTYPIC_FEATURE_TO_LOCATION_ASSOCIATION = "biolink:DiseaseOrPhenotypicFeatureToLocationAssociation"
-    CHEMICAL_ENTITY_TO_DISEASE_OR_PHENOTYPIC_FEATURE_ASSOCIATION = (
-        "biolink:ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation"
-    )
     CHEMICAL_OR_DRUG_OR_TREATMENT_ADVERSE_EVENT_ASSOCIATION = "biolink:ChemicalOrDrugOrTreatmentAdverseEventAssociation"
+    CHEMICAL_TO_PATHWAY_ASSOCIATION = "biolink:ChemicalToPathwayAssociation"
 
 
 class AssociationPredicate(Enum):
     """Association predicates"""
 
+    HAS_PHENOTYPE = "biolink:has_phenotype"
     INTERACTS_WITH = "biolink:interacts_with"
     EXPRESSED_IN = "biolink:expressed_in"
-    HAS_PHENOTYPE = "biolink:has_phenotype"
     ORTHOLOGOUS_TO = "biolink:orthologous_to"
     ENABLES = "biolink:enables"
     ACTIVELY_INVOLVED_IN = "biolink:actively_involved_in"
@@ -80,17 +85,19 @@ class AssociationPredicate(Enum):
     LOCATED_IN = "biolink:located_in"
     SUBCLASS_OF = "biolink:subclass_of"
     HAS_PART = "biolink:has_part"
-    PARTICIPATES_IN = "biolink:participates_in"
     IS_SEQUENCE_VARIANT_OF = "biolink:is_sequence_variant_of"
-    ACTIVE_IN = "biolink:active_in"
+    PARTICIPATES_IN = "biolink:participates_in"
     CAUSES = "biolink:causes"
+    ACTIVE_IN = "biolink:active_in"
     HAS_SEQUENCE_VARIANT = "biolink:has_sequence_variant"
     PART_OF = "biolink:part_of"
     ACTS_UPSTREAM_OF_OR_WITHIN = "biolink:acts_upstream_of_or_within"
     AFFECTS = "biolink:affects"
     IN_TAXON = "biolink:in_taxon"
+    TREATS = "biolink:treats"
     HAS_PARTICIPANT = "biolink:has_participant"
     OVERLAPS = "biolink:overlaps"
+    CONTRAINDICATED_IN = "biolink:contraindicated_in"
     CONTRIBUTES_TO = "biolink:contributes_to"
     MODEL_OF = "biolink:model_of"
     HAS_DISEASE = "biolink:has_disease"
@@ -98,11 +105,11 @@ class AssociationPredicate(Enum):
     HAS_MODE_OF_INHERITANCE = "biolink:has_mode_of_inheritance"
     HOMOLOGOUS_TO = "biolink:homologous_to"
     ASSOCIATED_WITH_INCREASED_LIKELIHOOD_OF = "biolink:associated_with_increased_likelihood_of"
-    GENE_ASSOCIATED_WITH_CONDITION = "biolink:gene_associated_with_condition"
     TEMPORALLY_RELATED_TO = "biolink:temporally_related_to"
     COLOCALIZES_WITH = "biolink:colocalizes_with"
     DEVELOPS_FROM = "biolink:develops_from"
     SAME_AS = "biolink:same_as"
+    PREVENTATIVE_FOR_CONDITION = "biolink:preventative_for_condition"
     GENETICALLY_ASSOCIATED_WITH = "biolink:genetically_associated_with"
     HAS_INPUT = "biolink:has_input"
     POSITIVELY_CORRELATED_WITH = "biolink:positively_correlated_with"
@@ -112,16 +119,18 @@ class AssociationPredicate(Enum):
     CAPABLE_OF = "biolink:capable_of"
     DISEASE_HAS_LOCATION = "biolink:disease_has_location"
     COEXISTS_WITH = "biolink:coexists_with"
+    GENE_ASSOCIATED_WITH_CONDITION = "biolink:gene_associated_with_condition"
     CORRELATED_WITH = "biolink:correlated_with"
     IS_OUTPUT_OF = "biolink:is_output_of"
-    ACTS_UPSTREAM_OF_POSITIVE_EFFECT = "biolink:acts_upstream_of_positive_effect"
     ACTS_UPSTREAM_OF_OR_WITHIN_POSITIVE_EFFECT = "biolink:acts_upstream_of_or_within_positive_effect"
+    ACTS_UPSTREAM_OF_POSITIVE_EFFECT = "biolink:acts_upstream_of_positive_effect"
     PRECEDED_BY = "biolink:preceded_by"
     OCCURS_IN = "biolink:occurs_in"
     EXPRESSES = "biolink:expresses"
     DERIVES_FROM = "biolink:derives_from"
-    ACTS_UPSTREAM_OF_NEGATIVE_EFFECT = "biolink:acts_upstream_of_negative_effect"
+    DIAGNOSES = "biolink:diagnoses"
     ACTS_UPSTREAM_OF_OR_WITHIN_NEGATIVE_EFFECT = "biolink:acts_upstream_of_or_within_negative_effect"
+    ACTS_UPSTREAM_OF_NEGATIVE_EFFECT = "biolink:acts_upstream_of_negative_effect"
     CAUSED_BY = "biolink:caused_by"
     DISRUPTS = "biolink:disrupts"
     PRODUCED_BY = "biolink:produced_by"
@@ -132,7 +141,11 @@ class AssociationPredicate(Enum):
     LOCATION_OF = "biolink:location_of"
     HAS_ADVERSE_EVENT = "biolink:has_adverse_event"
     REGULATES = "biolink:regulates"
+    CONDITION_ASSOCIATED_WITH_GENE = "biolink:condition_associated_with_gene"
     IS_INPUT_OF = "biolink:is_input_of"
+    IN_CLINICAL_TRIALS_FOR = "biolink:in_clinical_trials_for"
+    STUDIED_TO_TREAT = "biolink:studied_to_treat"
+    TREATS_OR_APPLIED_OR_STUDIED_TO_TREAT = "biolink:treats_or_applied_or_studied_to_treat"
 
 
 class MappingPredicate(Enum):
