@@ -57,3 +57,19 @@ def test_associations_params(mock_get_assoc):
     params["primary_knowledge_source"] = None
     params["q"] = None
     mock_get_assoc.assert_called_with(**params)
+
+
+@patch("monarch_py.implementations.solr.solr_implementation.SolrImplementation.get_associations")
+def test_associations_accepts_drug_to_disease_category(mock_get_assoc):
+    """The largest drug-to-disease category in the KG must not be rejected with a 422"""
+    mock_get_assoc.return_value = MagicMock()
+
+    category = "biolink:ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation"
+    response = client.get(f"/all?category={category}&predicate=biolink:treats")
+
+    assert response.status_code != 422, response.text
+    _, kwargs = mock_get_assoc.call_args
+    assert kwargs["category"] == [
+        AssociationCategory.CHEMICAL_OR_DRUG_OR_TREATMENT_TO_DISEASE_OR_PHENOTYPIC_FEATURE_ASSOCIATION
+    ]
+    assert kwargs["predicate"] == [AssociationPredicate.TREATS]

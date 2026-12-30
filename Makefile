@@ -126,6 +126,14 @@ category-enums:
 	@echo "Generating category enums..."
 	$(RUN) python ../scripts/generate_category_enums.py
 	make format-backend
+
+# Same as category-enums, but reads facets from the public Monarch API
+# instead of a local Solr
+.PHONY: category-enums-from-api
+category-enums-from-api:
+	@echo "Generating category enums from the Monarch API..."
+	$(RUN) python ../scripts/generate_category_enums.py --from-api
+	make format-backend
 	
 
 ### Testing ###
