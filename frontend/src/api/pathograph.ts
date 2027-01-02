@@ -1,7 +1,7 @@
 import { apiUrl, request } from "./index";
 
 export type PathographNode = {
-  /** stable merged id (anchor curie, or <mondo>::<name> when disorder-local) */
+  /** term/gene curie when shared, or <dismech entry>::<name> when local */
   id: string;
   label: string;
   node_type: string;
@@ -22,7 +22,7 @@ export type PathographEdge = {
 };
 
 export type PathographSource = {
-  /** mondo id */
+  /** mondo id; not unique, since several dismech entries can share one */
   id: string;
   name: string;
   /** direct link to this disorder's dismech page, when available */

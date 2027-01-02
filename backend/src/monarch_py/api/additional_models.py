@@ -206,9 +206,13 @@ class TextAnnotationRequest(BaseModel):
 
 
 class PathographNode(BaseModel):
-    id: str = Field(..., title="Stable merged node id (anchor curie, or <mondo>::<name> when disorder-local)")
+    id: str = Field(
+        ..., title="Node id (term or gene CURIE when shared, or <dismech entry>::<name> when disorder-local)"
+    )
     label: str = Field(..., title="Human-readable node label")
-    node_type: str = Field(..., title="dismech node type (pathophysiology, phenotype, genetic, …)")
+    node_type: str = Field(
+        ..., title="dismech node type (pathophysiology, phenotype, genetic, …), or 'gene' for the neutral gene node"
+    )
     color: Optional[str] = Field(None, title="dismech node fill color")
     is_orphan: bool = Field(False, title="Whether this node is an unmatched edge target")
     description: Optional[str] = Field(None, title="Node description")
@@ -235,4 +239,4 @@ class Pathograph(BaseModel):
     category: str = Field(..., title="'disease' or 'gene'")
     nodes: List[PathographNode] = Field(default_factory=list)
     edges: List[PathographEdge] = Field(default_factory=list)
-    sources: List[PathographSource] = Field(default_factory=list, title="Disorders merged into this pathograph")
+    sources: List[PathographSource] = Field(default_factory=list, title="dismech entries combined into this pathograph")
