@@ -2,9 +2,10 @@
   dismech disease-mechanism pathograph for a disease or gene node.
 
   Fetches the merged pathograph from the backend (which proxies the dismech
-  artifact and, for genes, anchor-merges every disorder the gene participates
-  in) and lays it out as a left→right causal DAG. Renders nothing when the node
-  has no pathograph (the common case), so it self-hides.
+  artifact and, for genes, combines every disorder the gene participates in
+  around one neutral gene node) and lays it out as a left→right causal DAG.
+  Renders nothing when the node has no pathograph (the common case), so it
+  self-hides.
 -->
 
 <template>
@@ -26,7 +27,7 @@
       <template v-else> Causal mechanism for {{ node.name }}. </template>
       From Dismech &mdash; curated using AI, may have mistakes.
       <AppLink :to="sourceLink">{{
-        pathograph.category === "disease"
+        pathograph.sources.length === 1
           ? "View this disorder on Dismech"
           : "Explore these disorders on Dismech"
       }}</AppLink
@@ -123,12 +124,12 @@
       </svg>
     </div>
 
-    <!-- per-disorder legend for the merged gene view -->
-    <ul
-      v-if="pathograph.category === 'gene' && pathograph.sources.length > 1"
-      class="legend"
-    >
-      <li v-for="source in pathograph.sources" :key="source.id">
+    <!-- legend for a graph combining several dismech entries -->
+    <ul v-if="pathograph.sources.length > 1" class="legend">
+      <li
+        v-for="source in pathograph.sources"
+        :key="`${source.id}-${source.name}`"
+      >
         <AppLink :to="`/${source.id}`">{{ source.name }}</AppLink>
         <AppLink v-if="source.url" :to="source.url" class="legend-dismech"
           >Dismech</AppLink
@@ -161,9 +162,9 @@ const DISMECH_HOME = "https://dismech.monarchinitiative.org";
 const arrowId = `pathograph-arrow-${getCurrentInstance()?.uid ?? 0}`;
 
 /**
- * "Source" link target: when a single disorder backs this pathograph (every
- * disease, and genes tied to just one disorder), deep-link straight to that
- * disorder's dismech page; for multi-disorder gene merges the per-disorder
+ * "Source" link target: when a single disorder backs this pathograph (almost
+ * every disease, and genes tied to just one disorder), deep-link straight to
+ * that disorder's dismech page; for multi-disorder graphs the per-disorder
  * legend below carries the individual links, so fall back to the dismech home.
  */
 const sourceLink = computed(() => {
@@ -321,7 +322,8 @@ type Point = { x: number; y: number };
 
 /**
  * A well-formed single CURIE (one colon, no whitespace) - excludes the
- * `<mondo>::<name>` disorder-local pseudo-ids and bare free-text node ids.
+ * `<dismech entry>::<name>` disorder-local pseudo-ids and bare free-text node
+ * ids.
  */
 const isCurie = (value: unknown): value is string =>
   typeof value === "string" && /^[^:\s]+:[^:\s]+$/.test(value);
@@ -339,13 +341,20 @@ const normalizeCurie = (curie: string): string => {
  * The ontology id + Monarch route for nodes that are themselves a term: any
  * node carrying a real term CURIE (HP phenotype, MONDO disease-like phenotype,
  * CHEBI biomarker, HGNC gene, …). Prefer the authoritative `meta.term_id`, then
- * fall back to the merged anchor `node.id` when it is itself a CURIE.
+ * `node.id` when it is itself a CURIE, then the gene of a single-gene lesion.
  */
 const nodeEntity = (
   node: PathographNode,
 ): { entityId?: string; link?: string } => {
-  const termId = (node.meta as Record<string, unknown> | undefined)?.term_id;
-  const raw = isCurie(termId) ? termId : isCurie(node.id) ? node.id : undefined;
+  const genes =
+    node.node_type === "genetic"
+      ? ((node.meta?.gene_terms ?? []) as { id?: string }[])
+      : [];
+  const raw = [
+    node.meta?.term_id,
+    node.id,
+    genes.length === 1 ? genes[0].id : undefined,
+  ].find(isCurie);
   if (!raw) return {};
   const curie = normalizeCurie(raw);
   return { entityId: curie, link: `/${curie}` };
